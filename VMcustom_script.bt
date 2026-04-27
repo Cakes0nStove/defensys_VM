@@ -1,0 +1,49 @@
+#!/usr/bin/env bpftrace
+
+BEGIN
+{
+  printf("ts_ns,direction,src_ip,src_port,dst_ip,dst_port,comm,pid,ret\n");
+}
+
+tracepoint:syscalls:sys_enter_execve
+{
+  printf("%llu,EXEC,%s,%d,%s\n",
+         nsecs, str(args->filename), pid, str(args->filename));
+}
+
+tracepoint:syscalls:sys_exit_connect
+{
+  @ret_by_tid[tid] = args->ret;
+}
+
+kprobe:tcp_v4_connect
+{
+  @sk_by_tid[tid] = arg0;
+}
+
+kretprobe:tcp_v4_connect
+/@sk_by_tid[tid]/
+{
+  $sk = (struct sock *)@sk_by_tid[tid];
+
+  $src_ip = ntop($sk->__sk_common.skc_rcv_saddr);
+  $dst_ip = ntop($sk->__sk_common.skc_daddr);
+
+  $src_port = $sk->__sk_common.skc_num;
+  $dst_port = bswap($sk->__sk_common.skc_dport);
+
+  $ret = @ret_by_tid[tid];
+
+  printf("%llu,OUT,%s,%d,%s,%d,%s,%d,%d\n",
+         nsecs,
+         $src_ip,
+         $src_port,
+         $dst_ip,
+         $dst_port,
+         comm,
+         pid,
+         $ret);
+
+  delete(@sk_by_tid[tid]);
+  delete(@ret_by_tid[tid]);
+}
